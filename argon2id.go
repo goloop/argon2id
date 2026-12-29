@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math/bits"
 	"strings"
+	"sync"
 )
 
 // Errors returned by Verify.
@@ -100,6 +101,7 @@ func WithTime(passes int) Option {
 }
 
 // WithThreads sets the number of lanes (parallelism), clamped to 1..255.
+// The lanes of one hash are filled at the same time, a goroutine each.
 func WithThreads(lanes int) Option {
 	return func(h *Hasher) {
 		if lanes < 1 {
@@ -302,12 +304,26 @@ func deriveKey(password, salt, secret, data []byte, time, memory uint32, threads
 	h0 := initHash(password, salt, secret, data, time, memory, laneCount, keyLen)
 	initBlocks(B, h0, laneCount, cols)
 
-	// Fill the memory.
+	// Fill the memory. Within one slice the lanes do not depend on each
+	// other: a block refers to another lane only in the slices that are
+	// already complete. That is what the lanes are for, so with more than
+	// one they are filled at the same time, and the result is the same.
 	for pass := uint32(0); pass < time; pass++ {
 		for slice := uint32(0); slice < argonSyncPoints; slice++ {
-			for lane := uint32(0); lane < laneCount; lane++ {
-				fillSegment(B, pass, slice, lane, laneCount, cols, segments, memBlocks, time)
+			if laneCount == 1 {
+				fillSegment(B, pass, slice, 0, laneCount, cols, segments, memBlocks, time)
+				continue
 			}
+
+			var wg sync.WaitGroup
+			for lane := uint32(0); lane < laneCount; lane++ {
+				wg.Add(1)
+				go func(lane uint32) {
+					defer wg.Done()
+					fillSegment(B, pass, slice, lane, laneCount, cols, segments, memBlocks, time)
+				}(lane)
+			}
+			wg.Wait()
 		}
 	}
 

@@ -67,6 +67,11 @@ Higher memory and time make each hash slower and each guess costlier; the right
 numbers depend on your latency budget and hardware, so measure. Every value is
 clamped to a safe range.
 
+Lanes are filled at the same time, one goroutine each, so a hash with four
+lanes takes about a quarter of the time on four free cores and gives the same
+result as filling them one after another. The memory is shared between the
+lanes, not multiplied by them.
+
 The cost is per call, and a wrong password costs exactly as much as a right
 one - that symmetry is what a password hash is for. The consequence lands on
 the caller: an endpoint that verifies a hundred attempts concurrently at the
